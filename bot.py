@@ -19,9 +19,10 @@ from aiogram.types import (
     PreCheckoutQuery,
 )
 
-# ================= TƏNZİMLƏMƏLƏR =================
-BOT_TOKEN = "9230471407:AAHMeBHpuUTdy_EBlMktadWoWVzgV4lZUPs"
-VIP_PRICE_STARS = 100  # VIP üçün Telegram Stars qiyməti
+# ================= AYARLAR =================
+DEFAULT_BOT_TOKEN = "9230471407:AAHmuBynED-G5fwp9HoPiftuet4el0BnTt4"
+BOT_TOKEN = os.getenv("BOT_TOKEN") or DEFAULT_BOT_TOKEN
+VIP_PRICE_STARS = 100
 DB_NAME = "glow_az.db"
 
 logging.basicConfig(level=logging.INFO)
@@ -29,7 +30,7 @@ bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher(storage=MemoryStorage())
 
 
-# ================= VERİLƏNLƏR BAZASI (SQLite) =================
+# ================= VERİTABANI (SQLite) =================
 def init_db():
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
@@ -56,7 +57,7 @@ def init_db():
     conn.close()
 
 
-# ================= FSM VƏZİYYƏTLƏRİ =================
+# ================= FSM DURUMLARI =================
 class GlowStates(StatesGroup):
     age = State()
     height = State()
@@ -64,7 +65,7 @@ class GlowStates(StatesGroup):
     photo = State()
 
 
-# ================= KÖMƏKÇİ FUNKSİYALAR =================
+# ================= YARDIMCI FONKSİYONLAR =================
 def calculate_bmi(height_cm: float, weight_kg: float):
     height_m = height_cm / 100.0
     bmi = round(weight_kg / (height_m**2), 1)
@@ -73,22 +74,21 @@ def calculate_bmi(height_cm: float, weight_kg: float):
 
     if bmi < 18.5:
         status = "Çəki çatışmazlığı (Zəif)"
-        advice = f"Boyunuza görə ideal çəki aralığı **{min_ideal} - {max_ideal} kq** olmalıdır. Kütlə yığmaq üçün kalori artımına fokuslanın."
-    elif 18.5 <= bmi <= 24.9:
+        advice = f"Boyunuza görə ideal çəki aralığı **{min_ideal} - {max_ideal} kq** olmalıdır."
+    elif bmi <= 24.9:
         status = "İdeal və Normal çəki ✅"
-        advice = f"Əla! Boy və çəki balansınız mükəmməldir ({min_ideal} - {max_ideal} kq aralığında)."
-    elif 25.0 <= bmi <= 29.9:
+        advice = f"Boy və çəki balansınız normal aralıqdadır ({min_ideal} - {max_ideal} kq)."
+    elif bmi <= 29.9:
         status = "Artıq çəki (Bir qədər yüksək)"
-        advice = f"İdeal aralıq **{min_ideal} - {max_ideal} kq** təşkil edir. Üz cizgilərinizin (jawline) daha kəskin görünməsi üçün yüngül kalori defisiti tövsiyə olunur."
+        advice = f"İdeal aralıq **{min_ideal} - {max_ideal} kq** təşkil edir."
     else:
         status = "Piylənmə riski (Yüksək)"
-        advice = f"İdeal aralıq **{min_ideal} - {max_ideal} kq** olmalıdır. Sağlamlıq və üz simmetriyası üçün mütəxəssis planı ilə arıqlamaq vacibdir."
+        advice = f"İdeal aralıq **{min_ideal} - {max_ideal} kq** olmalıdır."
 
     return bmi, status, advice
 
 
 def detect_face_in_bytes(image_bytes: bytes) -> bool:
-    """OpenCV ilə şəkildə real insan üzünün olub-olmadığını yoxlayır."""
     nparr = np.frombuffer(image_bytes, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     if img is None:
@@ -105,7 +105,6 @@ def detect_face_in_bytes(image_bytes: bytes) -> bool:
 
 
 def analyze_face_deterministic(image_bytes: bytes):
-    """Eyni şəkli təkrar yüklədikdə HƏMİŞƏ eyni nəticə qaytarır."""
     photo_hash = hashlib.sha256(image_bytes).hexdigest()
     jawline = round(6.2 + (int(photo_hash[0:2], 16) / 255) * 3.3, 1)
     skin = round(6.0 + (int(photo_hash[2:4], 16) / 255) * 3.5, 1)
@@ -143,7 +142,7 @@ def get_vip_keyboard():
     )
 
 
-# ================= HANDLERS =================
+# ================= HANDLERLER =================
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message, state: FSMContext):
     user = message.from_user
@@ -156,42 +155,34 @@ async def cmd_start(message: types.Message, state: FSMContext):
         INSERT INTO users (user_id, username, full_name)
         VALUES (?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET username=excluded.username, full_name=excluded.full_name
-    """,
+        """,
         (user.id, username, user.full_name),
     )
     conn.commit()
     conn.close()
 
     await state.clear()
-    welcome_text = (
+    await message.answer(
         f"🟢 **GLOW AZ — Şəxsi İnkişaf & AI Üz Analizi**\n\n"
         f"Salam, **{user.full_name}** ({username})! 👋\n"
-        f"Profilin sistemə uğurla qoşuldu.\n\n"
-        f"Hazırsansa, real **Glow-Up analizimizə** başlayaq!\n"
-        f"📌 **1-ci sual:** Neçə yaşınız var? (Məsələn: `19`)"
+        f"📌 **1-ci sual:** Neçə yaşınız var? (Məsələn: `19`)",
+        parse_mode="Markdown",
     )
-    await message.answer(welcome_text, parse_mode="Markdown")
     await state.set_state(GlowStates.age)
 
 
 @dp.message(GlowStates.age)
 async def process_age(message: types.Message, state: FSMContext):
     if not message.text or not message.text.isdigit():
-        await message.answer(
-            "⚠️ Zəhmət olmasa yaşınızı yalnız rəqəmlə daxil edin (məs: `18`).",
-            parse_mode="Markdown",
-        )
+        await message.answer("⚠️ Yaşınızı yalnız rəqəmlə yazın.")
         return
     age = int(message.text)
     if age < 10 or age > 90:
-        await message.answer("⚠️ Zəhmət olmasa real yaş aralığı daxil edin (10-90).")
+        await message.answer("⚠️ 10-90 arası yaş daxil edin.")
         return
 
     await state.update_data(age=age)
-    await message.answer(
-        "📏 **2-ci sual:** Boyunuz neçə santimetrdir? (Məsələn: `180`)",
-        parse_mode="Markdown",
-    )
+    await message.answer("📏 **2-ci sual:** Boyunuz neçə sm-dir?", parse_mode="Markdown")
     await state.set_state(GlowStates.height)
 
 
@@ -202,17 +193,11 @@ async def process_height(message: types.Message, state: FSMContext):
         if height < 100 or height > 250:
             raise ValueError
     except Exception:
-        await message.answer(
-            "⚠️ Zəhmət olmasa boyunuzu sm ilə düzgün yazın (məs: `175`).",
-            parse_mode="Markdown",
-        )
+        await message.answer("⚠️ Boyu düzgün daxil edin (məs: `180`).", parse_mode="Markdown")
         return
 
     await state.update_data(height=height)
-    await message.answer(
-        "⚖️ **3-cü sual:** Çəkiniz neçə kiloqramdır? (Məsələn: `68`)",
-        parse_mode="Markdown",
-    )
+    await message.answer("⚖️ **3-cü sual:** Çəkiniz neçə kq-dır?", parse_mode="Markdown")
     await state.set_state(GlowStates.weight)
 
 
@@ -223,16 +208,12 @@ async def process_weight(message: types.Message, state: FSMContext):
         if weight < 30 or weight > 250:
             raise ValueError
     except Exception:
-        await message.answer(
-            "⚠️ Zəhmət olmasa çəkinizi kq ilə düzgün yazın (məs: `70`).",
-            parse_mode="Markdown",
-        )
+        await message.answer("⚠️ Çəkini düzgün daxil edin (məs: `70`).", parse_mode="Markdown")
         return
 
     data = await state.get_data()
     age = data["age"]
     height = data["height"]
-
     bmi, status, advice = calculate_bmi(height, weight)
 
     conn = sqlite3.connect(DB_NAME)
@@ -244,60 +225,46 @@ async def process_weight(message: types.Message, state: FSMContext):
     conn.commit()
     conn.close()
 
-    bmi_text = (
+    await message.answer(
         f"✅ **Fiziki Analiz Tamamlandı!**\n\n"
         f"• **Yaş:** {age}\n"
         f"• **Boy:** {height} sm | **Çəki:** {weight} kq\n"
-        f"• **BMI (Bədən İndeksi):** `{bmi}`\n"
-        f"• **Status:** {status}\n\n"
-        f"💡 _Rəy:_ {advice}\n\n"
-        f"━━━━━━━━━━━━━━━\n"
-        f"📸 **İndi isə AI Üz Analizi zamanıdır!**\n"
-        f"Yaxşı işıqda, düz kameraya baxdığınız **öz üz şəklinizi** göndərin.\n"
-        f"_(Diqqət: Sistem yalnız real insan üzünü qəbul edir; maşın, əşya və s. şəkillər rədd ediləcək!)_"
+        f"• **BMI:** `{bmi}` ({status})\n"
+        f"💡 {advice}\n\n"
+        f"📸 İndi aydın **üz şəkli** göndərin.",
+        parse_mode="Markdown",
     )
-    await message.answer(bmi_text, parse_mode="Markdown")
     await state.set_state(GlowStates.photo)
 
 
 @dp.message(GlowStates.photo, F.photo)
 async def process_photo(message: types.Message, state: FSMContext):
-    wait_msg = await message.answer(
-        "🔍 _Şəkil yoxlanılır və AI üz analizi aparılır..._", parse_mode="Markdown"
-    )
+    wait_msg = await message.answer("🔍 _Şəkil yoxlanılır..._", parse_mode="Markdown")
 
     photo = message.photo[-1]
     file_io = BytesIO()
     await bot.download(photo, destination=file_io)
     image_bytes = file_io.getvalue()
 
-    has_face = detect_face_in_bytes(image_bytes)
-    if not has_face:
+    if not detect_face_in_bytes(image_bytes):
         await wait_msg.edit_text(
-            "❌ **Xəta: Şəkildə insan üzü tapılmadı!**\n\n"
-            "Zəhmət olmasa maşın, mənzərə və ya başqa obyekt yox, **aydın görünən real üz şəkli** göndərin.",
+            "❌ **Şəkildə insan üzü tapılmadı!** Real üz şəkli göndərin.",
             parse_mode="Markdown",
         )
         return
 
-    (
-        photo_hash,
-        jawline,
-        skin,
-        symmetry,
-        eyes,
-        overall,
-        best_part,
-        weak_part,
-    ) = analyze_face_deterministic(image_bytes)
+    photo_hash, jawline, skin, symmetry, eyes, overall, best_part, weak_part = (
+        analyze_face_deterministic(image_bytes)
+    )
 
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
     c.execute(
         """
-        UPDATE users SET photo_id=?, photo_hash=?, jawline=?, skin=?, symmetry=?, eyes=?, overall=?
+        UPDATE users
+        SET photo_id=?, photo_hash=?, jawline=?, skin=?, symmetry=?, eyes=?, overall=?
         WHERE user_id=?
-    """,
+        """,
         (
             photo.file_id,
             photo_hash,
@@ -310,36 +277,33 @@ async def process_photo(message: types.Message, state: FSMContext):
         ),
     )
     c.execute(
-        "SELECT age, height, weight, bmi, username FROM users WHERE user_id=?",
+        "SELECT height, weight, bmi, username FROM users WHERE user_id=?",
         (message.from_user.id,),
     )
-    row = c.fetchone()
+    height, weight, bmi, username = c.fetchone()
     conn.commit()
     conn.close()
 
-    age, height, weight, bmi, username = row
-
     await wait_msg.delete()
 
-    profile_caption = (
+    caption = (
         f"🟢 **GLOW AZ — PROFİL & REYTİNQ**\n"
         f"👤 **İstifadəçi:** {message.from_user.full_name} ({username})\n"
         f"📊 **Boy/Çəki:** {height} sm / {weight} kq (BMI: `{bmi}`)\n"
         f"━━━━━━━━━━━━━━━\n"
-        f"🔥 **Ümumi Glow Reytinqi:** `{overall} / 10`\n\n"
-        f"• **Jawline (Çənə xətti):** `{jawline} / 10`\n"
-        f"• **Dəri keyfiyyəti:** `{skin} / 10`\n"
-        f"• **Üz simmetriyası:** `{symmetry} / 10`\n"
-        f"• **Göz ifadəsi:** `{eyes} / 10`\n"
+        f"🔥 **Ümumi Glow:** `{overall} / 10`\n"
+        f"• **Jawline:** `{jawline} / 10`\n"
+        f"• **Dəri:** `{skin} / 10`\n"
+        f"• **Simmetriya:** `{symmetry} / 10`\n"
+        f"• **Gözlər:** `{eyes} / 10`\n"
         f"━━━━━━━━━━━━━━━\n"
-        f"✅ **Ən güclü tərəfin:** {best_part}\n"
-        f"⚠️ **İnkişaf etdirilməli:** {weak_part}\n\n"
-        f"💎 _Daha dərin analiz və sizə özəl gündəlik Glow-Up planı (məşqlər, üz masajı, qidalanma) üçün **VIP Özəl Koç** aktiv edə bilərsiniz!_"
+        f"✅ **Ən güclü:** {best_part}\n"
+        f"⚠️ **Zəif tərəf:** {weak_part}"
     )
 
     await message.answer_photo(
         photo=photo.file_id,
-        caption=profile_caption,
+        caption=caption,
         parse_mode="Markdown",
         reply_markup=get_vip_keyboard(),
     )
@@ -348,12 +312,9 @@ async def process_photo(message: types.Message, state: FSMContext):
 
 @dp.message(GlowStates.photo)
 async def process_not_photo(message: types.Message):
-    await message.answer(
-        "⚠️ Zəhmət olmasa yalnız **şəkil** göndərin.", parse_mode="Markdown"
-    )
+    await message.answer("⚠️ Zəhmət olmasa **şəkil** göndərin.")
 
 
-# ================= CALLBACKS & TELEGRAM STARS (VIP) =================
 @dp.callback_query(F.data == "restart_analysis")
 async def cb_restart(callback: types.CallbackQuery, state: FSMContext):
     await callback.message.answer("📌 **1-ci sual:** Neçə yaşınız var?", parse_mode="Markdown")
@@ -367,7 +328,7 @@ async def cb_buy_vip(callback: types.CallbackQuery):
     await bot.send_invoice(
         chat_id=callback.from_user.id,
         title="GLOW AZ VIP Özəl Koç",
-        description="Fərdi üz inkişafı, jawline proqramı, dəri baxımı və 1-ə 1 koçluq dəstəyi.",
+        description="Fərdi üz inkişafı, jawline proqramı və koçluq dəstəyi.",
         payload="glow_az_vip_monthly",
         currency="XTR",
         prices=prices,
@@ -388,11 +349,7 @@ async def successful_payment_handler(message: types.Message):
     conn.commit()
     conn.close()
 
-    await message.answer(
-        "🎉 **Təbriklər! GLOW AZ VIP aktiv edildi!**\n\n"
-        "Artıq **Özəl Koç** sisteminə girişiniz var. Tezliklə sizə fərdi Glow-Up planınız göndəriləcək! 💚",
-        parse_mode="Markdown",
-    )
+    await message.answer("🎉 **GLOW AZ VIP aktiv edildi!**", parse_mode="Markdown")
 
 
 async def main():
